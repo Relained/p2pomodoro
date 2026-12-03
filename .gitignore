@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Secrets & Environment (R12)
+.env
+.env.*
+!.env.example
+
+# SQLite Database files (R12)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Frontend build output (generated automatically via npm run build / npm start)
+public/
+
+# OS / Editor files
+.DS_Store
+.vscode/
+*.log
