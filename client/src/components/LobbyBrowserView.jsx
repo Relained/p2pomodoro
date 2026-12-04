@@ -26,14 +26,13 @@ export function LobbyBrowserView({
   // Direct IP + Port Join (요구사항 4)
   const [directIp, setDirectIp] = useState('');
   const [directPort, setDirectPort] = useState('');
-  const [directId, setDirectId] = useState('');
-  const [inviteLink, setInviteLink] = useState('');
   const [directError, setDirectError] = useState('');
 
   // Host Modal State (요구사항 3: WAN / LAN 선택, WAN 실패 시 폴백 없음)
   const [hostModalOpen, setHostModalOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [mode, setMode] = useState('LAN'); // 'LAN' | 'WAN'
+  const [customPort, setCustomPort] = useState('');
   const [focusMinutes, setFocusMinutes] = useState(25);
   const [breakMinutes, setBreakMinutes] = useState(5);
   const [hosting, setHosting] = useState(false);
@@ -84,33 +83,16 @@ export function LobbyBrowserView({
   const handleDirectConnect = (e) => {
     e.preventDefault();
     setDirectError('');
-    if (inviteLink.trim()) {
-      try {
-        const url = new URL(inviteLink.trim());
-        const id = /^\/ws\/(?:lobbies|wan)\/([\w-]+)$/.exec(url.pathname)?.[1];
-        if (!['ws:', 'wss:'].includes(url.protocol) || !id || url.username || url.password || url.search || url.hash) {
-          throw new Error('Invalid lobby link');
-        }
-        const port = Number(url.port) || (url.protocol === 'wss:' ? 443 : 80);
-        onJoinLobbyEndpoint({ id, ip: url.hostname, port, wsUrl: url.href, title: url.host, mode: 'DIRECT' });
-      } catch {
-        setDirectError('올바른 로비 초대 링크를 입력해주세요.');
-      }
-      return;
-    }
     const ip = directIp.trim();
     const portNum = Number(directPort);
-    const id = directId.trim();
-    const isIpv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((octet) => Number(octet) < 256);
-    if (!isIpv4 || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535 || !/^[\w-]+$/.test(id)) {
-      setDirectError('유효한 IP 주소, 포트 번호, 로비 ID를 입력해주세요.');
+    if (!ip || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      setDirectError('유효한 IP 주소와 포트 번호(1~65535)를 입력해주세요.');
       return;
     }
     onJoinLobbyEndpoint({
-      id,
+      id: null,
       ip,
       port: portNum,
-      path: `/ws/${id.startsWith('wan-') ? 'wan' : 'lobbies'}/${id}`,
       title: `${ip}:${portNum}`,
       mode: 'DIRECT',
     });
@@ -136,7 +118,7 @@ export function LobbyBrowserView({
         title: title.trim() || `${currentUser.username}의 포모도로 로비`,
         mode: 'LAN',
         ip: '192.168.0.15',
-        port: 53210,
+        port: Number(customPort) || 53210,
         focusMinutes: Number(focusMinutes),
         breakMinutes: Number(breakMinutes),
       });
@@ -148,6 +130,7 @@ export function LobbyBrowserView({
       const payload = {
         title: title.trim(),
         mode,
+        port: customPort ? Number(customPort) : 0,
         focusMinutes: Number(focusMinutes),
         breakMinutes: Number(breakMinutes),
       };
@@ -199,25 +182,22 @@ export function LobbyBrowserView({
           <div className="flex items-center gap-2 mb-2">
             <PlugZap className="h-4 w-4 text-amber-400" />
             <h3 className="text-base font-semibold text-zinc-100">
-              로비 직접 접속
+              IP + Port 직접 접속
             </h3>
           </div>
           <p className="text-xs text-zinc-400 mb-4">
-            초대 링크를 붙여넣거나 IP, 포트와 로비 ID를 입력하세요.
+            서버 목록 검색 없이 호스트의 IP와 포트를 직접 입력해 들어갑니다.
           </p>
 
           <form onSubmit={handleDirectConnect} className="space-y-3">
-            <Input aria-label="로비 초대 링크" placeholder="로비 초대 링크" value={inviteLink} onChange={(e) => setInviteLink(e.target.value)} />
             <div className="grid grid-cols-3 gap-2">
               <Input
-                aria-label="로비 IP 주소"
                 placeholder="IP (예: 192.168.0.15)"
                 value={directIp}
                 onChange={(e) => setDirectIp(e.target.value)}
                 className="col-span-2"
               />
               <Input
-                aria-label="로비 포트"
                 placeholder="Port"
                 type="number"
                 min={1}
@@ -226,7 +206,6 @@ export function LobbyBrowserView({
                 onChange={(e) => setDirectPort(e.target.value)}
               />
             </div>
-            <Input aria-label="로비 ID" placeholder="로비 ID" value={directId} onChange={(e) => setDirectId(e.target.value)} />
             {directError && (
               <p className="text-xs text-red-400">{directError}</p>
             )}
@@ -446,6 +425,19 @@ export function LobbyBrowserView({
                 required
                 value={breakMinutes}
                 onChange={(e) => setBreakMinutes(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                포트 (비우면 자동)
+              </label>
+              <Input
+                type="number"
+                min={1024}
+                max={65535}
+                placeholder="자동 할당"
+                value={customPort}
+                onChange={(e) => setCustomPort(e.target.value)}
               />
             </div>
           </div>

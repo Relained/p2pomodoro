@@ -49,14 +49,6 @@ export const api = {
   login: (payload) => apiFetch('/api/login', { method: 'POST', body: payload }),
   logout: () => apiFetch('/api/logout', { method: 'POST' }),
   me: () => apiFetch('/api/me', { method: 'GET' }),
-  consoleMe: () => apiFetch('/api/console/me', { method: 'GET' }),
-  consoleLogin: (body) => apiFetch('/api/console/login', { method: 'POST', body }),
-  consoleLogout: () => apiFetch('/api/console/logout', { method: 'POST' }),
-  resetTestDb: () => apiFetch('/api/console/reset-db', { method: 'POST', body: { confirm: true } }),
-  async loginAsDemo() {
-    await apiFetch('/api/console/test-login', { method: 'POST' });
-    return apiFetch('/api/test-login', { method: 'POST' });
-  },
 
   // Categories (4.1 routes/pomodoros.js)
   listCategories: () => apiFetch('/api/categories', { method: 'GET' }),

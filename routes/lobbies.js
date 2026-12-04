@@ -1,25 +1,62 @@
+/**
+ * routes/lobbies.js — 로비 검색 및 임시 서버 호스팅 API
+ */
+
 const express = require('express');
-const crypto = require('node:crypto');
+const crypto = require('crypto');
 const requireAuth = require('../middleware/requireAuth');
+const { createLobbyServer } = require('../lobbyServer');
 
 const router = express.Router();
+router.use(requireAuth);
 
-function formatLobby({ transport, hostToken, ...lobby }, currentUserId) {
-  if (lobby.hostUserId === currentUserId) lobby.hostToken = hostToken;
-  return lobby;
+const activeLobbies = [];
+
+function formatLobby(lobby, currentUserId) {
+  const result = {
+    id: lobby.id,
+    hostUserId: lobby.hostUserId,
+    hostUsername: lobby.hostUsername,
+    title: lobby.title,
+    mode: lobby.mode,
+    ip: lobby.ip,
+    port: lobby.port,
+    focusMinutes: lobby.focusMinutes,
+    breakMinutes: lobby.breakMinutes,
+    memberCount: lobby.memberCount,
+    phase: lobby.phase,
+    createdAt: lobby.createdAt,
+  };
+
+  if (lobby.hostUserId === currentUserId) {
+    result.hostToken = lobby.hostToken;
+  }
+
+  return result;
 }
 
-router.get('/lobbies', requireAuth, (req, res) => {
+// 1. 열려 있는 로비 목록 조회 및 검색
+router.get('/lobbies', (req, res) => {
+  const userId = req.session.userId;
   const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
-  const active = req.app.locals.lobbyTransport?.list() || [];
-  const lobbies = active
-    .filter((room) => room.title.toLowerCase().includes(q) || room.hostUsername.toLowerCase().includes(q))
-    .map((room) => formatLobby(room, req.session.userId));
-  return res.json({ lobbies });
+
+  const filtered = q
+    ? activeLobbies.filter(
+        (l) =>
+          l.title.toLowerCase().includes(q) ||
+          l.hostUsername.toLowerCase().includes(q)
+      )
+    : activeLobbies;
+
+  const lobbies = filtered.map((l) => formatLobby(l, userId));
+  return res.status(200).json({ lobbies });
 });
 
-router.post('/lobbies/host', requireAuth, async (req, res, next) => {
-  const { title, mode, port, focusMinutes, breakMinutes } = req.body || {};
+// 2. 임시 로비 서버(LAN / WAN) 개방 및 목록 등록
+router.post('/lobbies/host', async (req, res) => {
+  const userId = req.session.userId;
+  const username = req.session.username || `User-${userId}`;
+  const { title, mode, port, focusMinutes, breakMinutes } = req.body;
 
   if (typeof title !== 'string' || title.trim() === '' || title.trim().length > 60) {
     return res.status(400).json({ error: 'Invalid lobby title' });
@@ -33,47 +70,90 @@ router.post('/lobbies/host', requireAuth, async (req, res, next) => {
   if (!Number.isInteger(breakMinutes) || breakMinutes < 1 || breakMinutes > 60) {
     return res.status(400).json({ error: 'Invalid breakMinutes (1-60)' });
   }
-  if (port !== undefined && port !== 0) {
-    return res.status(400).json({ error: 'Lobby port is assigned by the server' });
+
+  const targetPort = port === undefined || port === null || port === '' ? 0 : port;
+  if (
+    !Number.isInteger(targetPort) ||
+    (targetPort !== 0 && (targetPort < 1024 || targetPort > 65535))
+  ) {
+    return res.status(400).json({ error: 'Invalid port (0 or 1024-65535)' });
   }
 
-  const transport = req.app.locals.lobbyTransport;
-  if (!transport) return res.status(503).json({ error: 'Lobby server is unavailable' });
+  const alreadyHosting = activeLobbies.find((l) => l.hostUserId === userId);
+  if (alreadyHosting) {
+    return res.status(409).json({ error: 'You are already hosting an active lobby' });
+  }
 
-  const { userId, username, authEpoch } = req.session;
-  const newRoom = {
-    id: `${mode === 'WAN' ? 'wan-' : ''}${crypto.randomUUID()}`,
+  const lobbyId = `lobby-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const hostToken = crypto.randomBytes(16).toString('hex');
+
+  const newLobby = {
+    id: lobbyId,
     hostUserId: userId,
-    hostUsername: username || `User-${userId}`,
-    hostToken: crypto.randomBytes(16).toString('hex'),
+    hostUsername: username,
+    hostToken,
     title: title.trim(),
     mode,
+    ip: '',
+    port: 0,
     focusMinutes,
     breakMinutes,
     memberCount: 0,
     phase: 'WAITING',
     createdAt: new Date().toISOString(),
+    close: null,
   };
 
   try {
-    const { room, status, error } = await transport.create(newRoom, () =>
-      !res.destroyed && authEpoch === req.app.locals.authEpoch);
-    if (!room) return res.status(status).json({ error });
-    return res.status(201).json({ lobby: formatLobby(room, userId) });
-  } catch (error) {
-    return next(error);
+    // WAN 개방 실패 시 폴백하지 않고 catch 블록으로 이동하여 400 반환
+    const serverInstance = await createLobbyServer({
+      lobbyId,
+      hostUserId: userId,
+      hostUsername: username,
+      hostToken,
+      title: newLobby.title,
+      mode,
+      port: targetPort,
+      focusMinutes,
+      breakMinutes,
+      onStateChange: (patch) => {
+        Object.assign(newLobby, patch);
+      },
+    });
+
+    newLobby.ip = serverInstance.ip;
+    newLobby.port = serverInstance.port;
+    newLobby.close = serverInstance.close;
+
+    activeLobbies.push(newLobby);
+    return res.status(201).json({ lobby: formatLobby(newLobby, userId) });
+  } catch (err) {
+    return res.status(400).json({
+      error: err.message || 'Failed to open lobby server',
+    });
   }
 });
 
-router.delete('/lobbies/:id', requireAuth, async (req, res, next) => {
-  try {
-    const status = await req.app.locals.lobbyTransport?.remove(req.params.id, req.session.userId);
-    if (!status || status === 404) return res.status(404).json({ error: 'Lobby not found' });
-    if (status === 403) return res.status(403).json({ error: 'Forbidden' });
-    return res.json({ message: 'Lobby closed' });
-  } catch (error) {
-    return next(error);
+router.delete('/lobbies/:id', async (req, res) => {
+  const userId = req.session.userId;
+  const lobbyId = req.params.id;
+
+  const idx = activeLobbies.findIndex((l) => l.id === lobbyId);
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Lobby not found' });
   }
+
+  const lobby = activeLobbies[idx];
+  if (lobby.hostUserId !== userId) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+
+  activeLobbies.splice(idx, 1);
+  if (lobby.close) {
+    await lobby.close();
+  }
+
+  return res.status(200).json({ message: 'Lobby closed' });
 });
 
 module.exports = router;

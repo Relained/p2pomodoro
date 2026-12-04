@@ -6,12 +6,10 @@ const express = require('express');
 const bcrypt = require('bcrypt');
 const db = require('../db');
 const requireAuth = require('../middleware/requireAuth');
-const { startUserSession } = require('../middleware/userSession');
 
 const router = express.Router();
 
 router.post('/register', async (req, res, next) => {
-  const authEpoch = req.app.locals.authEpoch;
   const { email, username, password } = req.body || {};
 
   if (typeof email !== 'string' || typeof username !== 'string' || typeof password !== 'string') {
@@ -32,9 +30,6 @@ router.post('/register', async (req, res, next) => {
 
   try {
     const passwordHash = await bcrypt.hash(password, 10);
-    if (req.app.locals.authEpoch !== authEpoch) {
-      return res.status(409).json({ error: 'Database was reset. Please try again.' });
-    }
     const result = db.prepare(`
       INSERT INTO users (email, username, password_hash)
       VALUES (?, ?, ?)
@@ -58,7 +53,6 @@ router.post('/register', async (req, res, next) => {
 });
 
 router.post('/login', async (req, res, next) => {
-  const authEpoch = req.app.locals.authEpoch;
   const { email, password } = req.body || {};
 
   if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
@@ -76,7 +70,20 @@ router.post('/login', async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    return startUserSession(req, res, next, account, authEpoch);
+    const { id, username, email: accountEmail } = account;
+
+    req.session.regenerate((err) => {
+      if (err) return next(err);
+
+      req.session.userId = id;
+      req.session.email = accountEmail;
+      req.session.username = username;
+
+      req.session.save((saveErr) => {
+        if (saveErr) return next(saveErr);
+        return res.status(200).json({ user: { id, email: accountEmail, username } });
+      });
+    });
   } catch (err) {
     return next(err);
   }

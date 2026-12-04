@@ -31,7 +31,6 @@ export function LobbyRoomView({
   const [connState, setConnState] = useState(isPreviewMode ? 'CONNECTED' : 'CONNECTING');
   const [connError, setConnError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [showInvite, setShowInvite] = useState(false);
 
   const [lobbyInfo, setLobbyInfo] = useState({
     id: targetLobby.id || null,
@@ -68,8 +67,6 @@ export function LobbyRoomView({
   const [chatMessages, setChatMessages] = useState([]);
 
   const isHost = Boolean(targetLobby.hostToken);
-  const wsUrl = targetLobby.wsUrl ||
-    `ws://${targetLobby.ip}:${targetLobby.port}${targetLobby.path || `/ws/lobbies/${targetLobby.id}`}`;
 
   const sendWs = useCallback((payload) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -77,7 +74,7 @@ export function LobbyRoomView({
     }
   }, []);
 
-  // Connect to the selected room, or initialize preview data.
+  // Connect WebSocket to ws://ip:port (or initialize Preview Mode)
   useEffect(() => {
     if (isPreviewMode) {
       setMembers([
@@ -110,6 +107,7 @@ export function LobbyRoomView({
       return;
     }
 
+    const wsUrl = `ws://${targetLobby.ip}:${targetLobby.port}`;
     let ws;
     try {
       ws = new WebSocket(wsUrl);
@@ -172,7 +170,7 @@ export function LobbyRoomView({
 
     ws.onerror = () => {
       setConnState('ERROR');
-      setConnError(`로비 서버(${wsUrl})에 연결할 수 없습니다. 로비 주소와 ID를 확인해주세요.`);
+      setConnError(`로비 서버(${wsUrl})에 연결할 수 없습니다. IP와 포트를 확인해주세요.`);
     };
 
     ws.onclose = () => {
@@ -183,7 +181,7 @@ export function LobbyRoomView({
       ws.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wsUrl, isPreviewMode]);
+  }, [targetLobby.ip, targetLobby.port, isPreviewMode]);
 
   // Tick Host Synced Timer smoothly from endsAt
   useEffect(() => {
@@ -377,14 +375,10 @@ export function LobbyRoomView({
     onLeaveRoom();
   };
 
-  const copyAddress = async () => {
-    try {
-      await navigator.clipboard.writeText(wsUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setShowInvite(true);
-    }
+  const copyAddress = () => {
+    navigator.clipboard?.writeText(`${lobbyInfo.ip}:${lobbyInfo.port}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   const shownSeconds = usePersonalTimer ? personalSeconds : hostDisplaySeconds;
@@ -403,7 +397,6 @@ export function LobbyRoomView({
             <button
               type="button"
               onClick={copyAddress}
-              aria-label="로비 초대 링크 복사"
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs font-mono text-zinc-300 hover:border-zinc-700 cursor-pointer"
             >
               {lobbyInfo.ip}:{lobbyInfo.port}
@@ -414,10 +407,6 @@ export function LobbyRoomView({
               )}
             </button>
           </div>
-          {showInvite && (
-            <input aria-label="로비 초대 링크" className="mt-2 w-full rounded bg-zinc-950 p-1 text-xs text-zinc-200"
-              value={wsUrl} readOnly onFocus={(event) => event.target.select()} />
-          )}
           <p className="mt-1 text-xs text-zinc-400">
             호스트: <span className="text-zinc-200">{lobbyInfo.hostUsername}</span> ·{' '}
             연결 상태:{' '}
