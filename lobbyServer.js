@@ -415,6 +415,7 @@ async function createLobbyServer(options) {
 
   return {
     ip: publicIp,
+    localIp: '127.0.0.1',
     port: actualPort,
     mode,
     close,

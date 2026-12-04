@@ -316,7 +316,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold tracking-tight text-zinc-100">
-                  PomoMesh
+                  P2Pomodoro
                 </span>
                 {isPreviewMode && (
                   <Badge tone="lan">

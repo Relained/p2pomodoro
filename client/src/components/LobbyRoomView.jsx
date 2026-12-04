@@ -107,7 +107,8 @@ export function LobbyRoomView({
       return;
     }
 
-    const wsUrl = `ws://${targetLobby.ip}:${targetLobby.port}`;
+    const targetIp = targetLobby.connectIp || targetLobby.ip;
+    const wsUrl = `ws://${targetIp}:${targetLobby.port}`;
     let ws;
     try {
       ws = new WebSocket(wsUrl);
@@ -181,7 +182,7 @@ export function LobbyRoomView({
       ws.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetLobby.ip, targetLobby.port, isPreviewMode]);
+  }, [targetLobby.connectIp, targetLobby.ip, targetLobby.port, isPreviewMode]);
 
   // Tick Host Synced Timer smoothly from endsAt
   useEffect(() => {

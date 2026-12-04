@@ -13,6 +13,8 @@ router.use(requireAuth);
 const activeLobbies = [];
 
 function formatLobby(lobby, currentUserId) {
+  const isHost = lobby.hostUserId === currentUserId;
+
   const result = {
     id: lobby.id,
     hostUserId: lobby.hostUserId,
@@ -20,6 +22,7 @@ function formatLobby(lobby, currentUserId) {
     title: lobby.title,
     mode: lobby.mode,
     ip: lobby.ip,
+    connectIp: isHost ? '127.0.0.1' : lobby.ip,
     port: lobby.port,
     focusMinutes: lobby.focusMinutes,
     breakMinutes: lobby.breakMinutes,
@@ -28,7 +31,7 @@ function formatLobby(lobby, currentUserId) {
     createdAt: lobby.createdAt,
   };
 
-  if (lobby.hostUserId === currentUserId) {
+  if (isHost) {
     result.hostToken = lobby.hostToken;
   }
 

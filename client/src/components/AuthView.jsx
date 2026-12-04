@@ -63,7 +63,7 @@ export function AuthView({ onLoginSuccess, backendNotImplemented, onEnterPreview
             <Timer className="h-7 w-7 text-white" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-zinc-100">
-            PomoMesh
+            P2Pomodoro
           </h1>
           <p className="mt-1.5 text-sm text-zinc-400">
             함께 집중하고 잔디로 기록하는 P2P 멀티 포모도로
