@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const { startTestServer, request } = require('./_helper');
 
 (async () => {
-  const { baseUrl, cleanup } = await startTestServer('01-login');
+  const { baseUrl, cleanup } = await startTestServer();
   try {
     // 1. 정상 유저 가입
     const reg = await request(baseUrl, 'POST', '/api/register', {
@@ -27,11 +27,11 @@ const { startTestServer, request } = require('./_helper');
 
     assert.equal(unknownEmail.status, 401, 'Unknown email must return 401');
     assert.equal(wrongPassword.status, 401, 'Wrong password must return 401');
-    assert.ok(unknownEmail.data.error, 'Error message must be non-empty');
-    assert.equal(
-      unknownEmail.data.error,
-      wrongPassword.data.error,
-      'Unknown email and wrong password must return the exact same error message'
+    assert.deepEqual(unknownEmail.data, { error: 'Invalid email or password' });
+    assert.deepEqual(
+      wrongPassword.data,
+      unknownEmail.data,
+      'Both login failures must return the same JSON body'
     );
 
     console.log('PASS [Test 1] Invalid login returns 401 with uniform message:', unknownEmail.data.error);
