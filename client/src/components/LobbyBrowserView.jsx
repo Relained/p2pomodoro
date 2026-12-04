@@ -114,6 +114,7 @@ export function LobbyBrowserView({
         id: 'preview-hosted',
         hostUserId: currentUser.id,
         hostUsername: currentUser.username,
+        hostToken: 'preview-host-token',
         title: title.trim() || `${currentUser.username}의 포모도로 로비`,
         mode: 'LAN',
         ip: '192.168.0.15',

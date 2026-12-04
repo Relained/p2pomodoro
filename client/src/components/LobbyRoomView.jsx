@@ -66,7 +66,7 @@ export function LobbyRoomView({
   const [members, setMembers] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
 
-  const isHost = lobbyInfo.hostUserId === currentUser.id;
+  const isHost = Boolean(targetLobby.hostToken);
 
   const sendWs = useCallback((payload) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -120,13 +120,15 @@ export function LobbyRoomView({
 
     ws.onopen = () => {
       setConnState('CONNECTED');
-      ws.send(
-        JSON.stringify({
-          type: 'JOIN',
-          userId: currentUser.id,
-          username: currentUser.username,
-        })
-      );
+      const joinPayload = {
+        type: 'JOIN',
+        userId: currentUser.id,
+        username: currentUser.username,
+      };
+      if (targetLobby.hostToken) {
+        joinPayload.hostToken = targetLobby.hostToken;
+      }
+      ws.send(JSON.stringify(joinPayload));
     };
 
     ws.onmessage = (event) => {
