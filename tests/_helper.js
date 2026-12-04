@@ -1,36 +1,35 @@
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const http = require('http');
+const { once } = require('node:events');
 
-function startTestServer(label) {
-  const dbPath = path.join(os.tmpdir(), `pomo-sec-test-${label}-${Date.now()}.db`);
-  process.env.DB_PATH = dbPath;
+async function startTestServer() {
+  process.env.DB_PATH = ':memory:';
   process.env.SESSION_SECRET = 'test_session_secret_at_least_32_characters_long_12345';
 
   const app = require('../server');
-  const server = http.createServer(app);
+  const db = require('../db');
+  const server = app.listen(0, '127.0.0.1');
 
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await once(server, 'listening');
+  } catch (err) {
+    db.close();
+    throw err;
+  }
 
-      const cleanup = () =>
-        new Promise((done) => {
-          server.close(() => {
-            for (const suffix of ['', '-journal', '-wal', '-shm']) {
-              try {
-                if (fs.existsSync(dbPath + suffix)) fs.unlinkSync(dbPath + suffix);
-              } catch (_) {}
-            }
-            done();
-          });
+  const { port } = server.address();
+  const cleanup = async () => {
+    try {
+      await new Promise((resolve, reject) => {
+        server.close((err) => {
+          if (err) reject(err);
+          else resolve();
         });
+      });
+    } finally {
+      db.close();
+    }
+  };
 
-      resolve({ baseUrl, cleanup });
-    });
-  });
+  return { baseUrl: `http://127.0.0.1:${port}`, cleanup };
 }
 
 async function request(baseUrl, method, route, { body, cookie } = {}) {

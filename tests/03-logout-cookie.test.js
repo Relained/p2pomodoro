@@ -7,11 +7,12 @@ const assert = require('node:assert/strict');
 const { startTestServer, request } = require('./_helper');
 
 (async () => {
-  const { baseUrl, cleanup } = await startTestServer('03-logout');
+  const { baseUrl, cleanup } = await startTestServer();
   try {
-    await request(baseUrl, 'POST', '/api/register', {
+    const registration = await request(baseUrl, 'POST', '/api/register', {
       body: { email: 'session@test.com', username: 'SessionUser', password: 'password123' },
     });
+    assert.equal(registration.status, 201, 'Registration must succeed');
 
     const login = await request(baseUrl, 'POST', '/api/login', {
       body: { email: 'session@test.com', password: 'password123' },
@@ -27,10 +28,13 @@ const { startTestServer, request } = require('./_helper');
     // 로그아웃 요청
     const logout = await request(baseUrl, 'POST', '/api/logout', { cookie: savedCookie });
     assert.equal(logout.status, 200);
+    assert.deepEqual(logout.data, { message: 'Logged out' });
+    assert.equal(logout.cookie, 'connect.sid=', 'Logout must clear the session cookie');
 
     // 로그아웃 후 이전 쿠키 재사용 시도 -> 반드시 401 차단
-    const afterLogoutMe = await request(baseUrl, 'GET', '/api/me', { cookie: savedCookie });
-    assert.equal(afterLogoutMe.status, 401, `Old cookie on /api/me must return 401, got ${afterLogoutMe.status}`);
+    const afterLogout = await request(baseUrl, 'GET', '/api/me', { cookie: savedCookie });
+    assert.equal(afterLogout.status, 401, `Old cookie on /api/me must return 401, got ${afterLogout.status}`);
+    assert.deepEqual(afterLogout.data, { error: 'Authentication required' });
 
     const afterLogoutPomodoros = await request(baseUrl, 'GET', '/api/pomodoros', {
       cookie: savedCookie,
@@ -40,6 +44,7 @@ const { startTestServer, request } = require('./_helper');
       401,
       `Old cookie on /api/pomodoros must return 401, got ${afterLogoutPomodoros.status}`
     );
+    assert.deepEqual(afterLogoutPomodoros.data, { error: 'Authentication required' });
 
     console.log('PASS [Test 3] Old session cookie is invalidated after logout');
   } finally {

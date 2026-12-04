@@ -7,15 +7,17 @@ const assert = require('node:assert/strict');
 const { startTestServer, request } = require('./_helper');
 
 (async () => {
-  const { baseUrl, cleanup } = await startTestServer('02-isolation');
+  const { baseUrl, cleanup } = await startTestServer();
   try {
     // 1. User A, User B 회원가입 및 로그인
-    await request(baseUrl, 'POST', '/api/register', {
+    const registerA = await request(baseUrl, 'POST', '/api/register', {
       body: { email: 'usera@test.com', username: 'UserA', password: 'password123' },
     });
-    await request(baseUrl, 'POST', '/api/register', {
+    const registerB = await request(baseUrl, 'POST', '/api/register', {
       body: { email: 'userb@test.com', username: 'UserB', password: 'password123' },
     });
+    assert.equal(registerA.status, 201, 'User A registration must succeed');
+    assert.equal(registerB.status, 201, 'User B registration must succeed');
 
     const loginA = await request(baseUrl, 'POST', '/api/login', {
       body: { email: 'usera@test.com', password: 'password123' },
@@ -26,6 +28,9 @@ const { startTestServer, request } = require('./_helper');
 
     assert.equal(loginA.status, 200);
     assert.equal(loginB.status, 200);
+    assert.ok(loginA.cookie, 'User A must receive a session cookie');
+    assert.ok(loginB.cookie, 'User B must receive a session cookie');
+    assert.notEqual(loginA.cookie, loginB.cookie, 'Users must have separate sessions');
 
     // 2. User A가 포모도로 기록 생성
     const created = await request(baseUrl, 'POST', '/api/pomodoros', {
@@ -36,9 +41,12 @@ const { startTestServer, request } = require('./_helper');
     const recordId = created.data.pomodoro.id;
 
     // 3. User B의 목록 조회에 User A의 기록이 포함되지 않아야 함
+    const listA = await request(baseUrl, 'GET', '/api/pomodoros', { cookie: loginA.cookie });
+    assert.equal(listA.status, 200);
+    assert.ok(listA.data.pomodoros.some((record) => record.id === recordId), 'User A must see their own record');
     const listB = await request(baseUrl, 'GET', '/api/pomodoros', { cookie: loginB.cookie });
     assert.equal(listB.status, 200);
-    assert.equal(listB.data.pomodoros.length, 0, "User B's list must not leak User A's records");
+    assert.deepEqual(listB.data.pomodoros, [], "User B's list must not leak User A's records");
 
     // 4. User B가 User A의 ID로 단건 조회 / 수정 / 삭제 시도 -> 403 또는 404 차단
     const getByB = await request(baseUrl, 'GET', `/api/pomodoros/${recordId}`, {
@@ -62,6 +70,7 @@ const { startTestServer, request } = require('./_helper');
       cookie: loginA.cookie,
     });
     assert.equal(checkA.status, 200);
+    assert.equal(checkA.data.pomodoro.minutes, 25);
     assert.equal(checkA.data.pomodoro.memo, 'User A secret focus');
 
     console.log("PASS [Test 2] User B cannot read, edit, or delete User A's records");

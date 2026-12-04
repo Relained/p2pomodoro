@@ -7,6 +7,11 @@ const path = require('path');
 const express = require('express');
 const session = require('express-session');
 
+const sessionSecret = process.env.SESSION_SECRET;
+if (!sessionSecret || sessionSecret.trim().length < 32) {
+  throw new Error('SESSION_SECRET must be at least 32 characters long');
+}
+
 const authRoutes = require('./routes/auth');
 const pomodoroRoutes = require('./routes/pomodoros');
 const lobbyRoutes = require('./routes/lobbies');
@@ -18,7 +23,7 @@ app.use(express.json());
 
 app.use(
   session({
-    secret: process.env.SESSION_SECRET || 'dev_fallback_secret_at_least_32_characters_long',
+    secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -44,9 +49,18 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(publicDir, 'index.html'));
 });
 
-app.use((err, req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ error: 'Internal server error' });
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON body' });
+  }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body too large' });
+  }
+
+  console.error('Request failed:', req.method, err.code || err.name);
+  return res.status(500).json({ error: 'Internal server error' });
 });
 
 if (require.main === module) {
