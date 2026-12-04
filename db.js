@@ -2,7 +2,7 @@ const Database = process.versions.bun
   ? require('bun:sqlite').Database
   : require('better-sqlite3');
 
-const db = new Database(process.env.DB_PATH || './pomodoro.db');
+const db = new Database(process.env.APP_MODE === 'test' ? ':memory:' : process.env.DB_PATH || './pomodoro.db');
 
 db.exec('PRAGMA foreign_keys = ON;');
 

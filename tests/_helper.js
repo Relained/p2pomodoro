@@ -1,6 +1,7 @@
 const { once } = require('node:events');
 
 async function startTestServer() {
+  process.env.APP_MODE = 'normal';
   process.env.DB_PATH = ':memory:';
   process.env.SESSION_SECRET = 'test_session_secret_at_least_32_characters_long_12345';
 

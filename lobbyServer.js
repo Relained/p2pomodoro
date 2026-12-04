@@ -1,113 +1,11 @@
 /**
  * lobbyServer.js — 임시 로비 WebSocket 서버 모듈
- * - 호스트 요청 시 임시 포트를 열어 타이머 동기화 및 휘발성 채팅을 처리하고,
- *   로비 해체 시 포트·소켓·채팅 기록을 모두 메모리에서 소멸시킵니다.
+ * - 공유 리스너에서 로비별 소켓, 타이머와 휘발성 채팅을 관리합니다.
  */
 
-const http = require('http');
-const os = require('os');
 const { WebSocketServer } = require('ws');
-const natUpnp = require('nat-upnp');
 
-function getLocalIp() {
-  const interfaces = os.networkInterfaces();
-  for (const list of Object.values(interfaces)) {
-    if (!list) continue;
-    for (const iface of list) {
-      if (iface.family === 'IPv4' && !iface.internal) {
-        return iface.address;
-      }
-    }
-  }
-  return '127.0.0.1';
-}
-
-function isPrivateIp(ip) {
-  if (!ip || typeof ip !== 'string') return true;
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-  return false;
-}
-
-function openWanPort(port) {
-  return new Promise((resolve, reject) => {
-    const client = natUpnp.createClient();
-    let settled = false;
-
-    const finish = (err, externalIp) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        client.close();
-      } catch (_) {}
-      if (err) reject(err);
-      else resolve(externalIp);
-    };
-
-    const timer = setTimeout(() => {
-      finish(new Error('WAN 외부 포트를 개방할 수 없는 네트워크 환경입니다 (UPnP 응답 시간 초과).'));
-    }, 4500);
-
-    client.portMapping(
-      {
-        public: port,
-        private: port,
-        ttl: 1800,
-        description: 'p2pomodoro-lobby',
-      },
-      (mapErr) => {
-        if (mapErr) {
-          return finish(
-            new Error('WAN 외부 포트를 개방할 수 없는 네트워크 환경입니다 (공유기 UPnP 미지원).')
-          );
-        }
-
-        client.externalIp((ipErr, ip) => {
-          if (ipErr || isPrivateIp(ip)) {
-            const unmapClient = natUpnp.createClient();
-            unmapClient.portUnmapping({ public: port }, () => {
-              try {
-                unmapClient.close();
-              } catch (_) {}
-            });
-            return finish(
-              new Error('WAN 공인 IP를 할당받을 수 없는 환경입니다 (사설망/CGNAT).')
-            );
-          }
-          finish(null, ip);
-        });
-      }
-    );
-  });
-}
-
-function closeWanPort(port) {
-  return new Promise((resolve) => {
-    const client = natUpnp.createClient();
-    const timer = setTimeout(() => {
-      try {
-        client.close();
-      } catch (_) {}
-      resolve();
-    }, 1500);
-
-    client.portUnmapping({ public: port }, () => {
-      clearTimeout(timer);
-      try {
-        client.close();
-      } catch (_) {}
-      resolve();
-    });
-  });
-}
-
-async function createLobbyServer(options) {
+function createLobbyServer(options) {
   const {
     lobbyId,
     hostUserId,
@@ -115,46 +13,14 @@ async function createLobbyServer(options) {
     hostToken,
     title,
     mode,
-    port = 0,
+    ip,
+    port,
     focusMinutes,
     breakMinutes,
     onStateChange,
   } = options;
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16384 });
 
-  const httpServer = http.createServer((_req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ lobbyId, title, status: 'ok' }));
-  });
-  const wss = new WebSocketServer({ server: httpServer });
-
-  // 1. 지정 포트(또는 빈 포트 0) 바인딩
-  const actualPort = await new Promise((resolve, reject) => {
-    httpServer.once('error', () => {
-      reject(new Error('해당 포트를 열 수 없습니다. 다른 포트 번호를 사용해주세요.'));
-    });
-    httpServer.listen(port, '0.0.0.0', () => {
-      resolve(httpServer.address().port);
-    });
-  });
-
-  // 2. LAN / WAN 네트워크 주소 확정 (WAN 실패 시 폴백 없이 즉시 서버 닫고 에러 반환)
-  let publicIp = '';
-  let wanMapped = false;
-
-  if (mode === 'LAN') {
-    publicIp = getLocalIp();
-  } else {
-    try {
-      publicIp = await openWanPort(actualPort);
-      wanMapped = true;
-    } catch (err) {
-      wss.close();
-      await new Promise((r) => httpServer.close(r));
-      throw err;
-    }
-  }
-
-  // 3. 로비 런타임 메모리 상태 (로비 해체 시 클로저와 함께 자동 소멸)
   const timer = {
     phase: 'WAITING', // 'WAITING' | 'FOCUS' | 'BREAK'
     focusMinutes,
@@ -234,6 +100,7 @@ async function createLobbyServer(options) {
 
   wss.on('connection', (ws) => {
     ws.isHost = false;
+    ws.on('error', () => ws.terminate());
 
     ws.on('message', (rawBuffer) => {
       let msg;
@@ -242,6 +109,7 @@ async function createLobbyServer(options) {
       } catch (_) {
         return;
       }
+      if (!msg || typeof msg !== 'object') return;
 
       if (msg.type === 'JOIN') {
         const verifiedHost = Boolean(hostToken && msg.hostToken === hostToken);
@@ -284,8 +152,8 @@ async function createLobbyServer(options) {
               hostUserId,
               hostUsername,
               mode,
-              ip: publicIp,
-              port: actualPort,
+              ip,
+              port,
             },
             timer,
             members: getMembersList(),
@@ -405,19 +273,21 @@ async function createLobbyServer(options) {
     members.clear();
     chatHistory.length = 0;
 
+    const disconnect = setTimeout(() => {
+      for (const client of wss.clients) client.terminate();
+    }, 500);
     await new Promise((resolve) => wss.close(resolve));
-    await new Promise((resolve) => httpServer.close(resolve));
-
-    if (wanMapped) {
-      await closeWanPort(actualPort);
-    }
+    clearTimeout(disconnect);
   }
 
   return {
-    ip: publicIp,
-    port: actualPort,
+    ip,
+    port,
     mode,
     close,
+    upgrade(req, socket, head) {
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
+    },
   };
 }
 
